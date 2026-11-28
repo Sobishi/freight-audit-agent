@@ -6,6 +6,7 @@ import streamlit as st
 import yaml
 
 from web.audit_adapter import execute_staged_audit
+from web.guest_session import get_or_create_guest_session
 from web.runtime_config import load_runtime_config
 from web.upload_adapter import (
     UploadPayload,
@@ -57,6 +58,15 @@ except (ValueError, OSError):
 
 if runtime_config.is_hosted:
     st.error("Hosted pilot access is not enabled yet.")
+    st.stop()
+
+
+try:
+    guest_session_id = get_or_create_guest_session(
+        st.session_state
+    )
+except (ValueError, TypeError):
+    st.error("Unable to initialize a secure guest session.")
     st.stop()
 
 
