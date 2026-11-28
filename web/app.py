@@ -6,6 +6,7 @@ import streamlit as st
 import yaml
 
 from web.audit_adapter import execute_staged_audit
+from web.runtime_config import load_runtime_config
 from web.upload_adapter import (
     UploadPayload,
     stage_browser_uploads,
@@ -46,6 +47,17 @@ def discover_carriers() -> dict[str, str]:
             carriers[carrier_id] = carrier_name
 
     return carriers
+
+
+try:
+    runtime_config = load_runtime_config()
+except (ValueError, OSError):
+    st.error("Application storage configuration is invalid.")
+    st.stop()
+
+if runtime_config.is_hosted:
+    st.error("Hosted pilot access is not enabled yet.")
+    st.stop()
 
 
 st.title("Freight Audit Agent")
@@ -125,9 +137,7 @@ if run_clicked:
     }
 
     try:
-        workspace_base = (
-            Path.home() / ".freight_audit_agent" / "workspaces"
-        )
+        workspace_base = runtime_config.workspace_root
 
         payloads = {
             label: (
