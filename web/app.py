@@ -16,6 +16,7 @@ from web.upload_adapter import (
 )
 from web.upload_policy import UPLOAD_ROLE_FORMATS
 from web.upload_preflight import validate_browser_upload_sizes
+from web.workspace_ownership import authorize_workspace_access
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -276,6 +277,7 @@ if (
         staged = stage_browser_uploads(
             workspace_base=workspace_base,
             uploads=payloads,
+            guest_session_id=guest_session_id,
         )
 
         with st.spinner("Running freight audit..."):
@@ -283,10 +285,18 @@ if (
                 staged=staged,
                 config_dir=CONFIG_DIR,
                 carrier=carrier,
+                guest_session_id=guest_session_id,
                 weight_tolerance=weight_tolerance,
                 package_count_verified=package_count_verified,
             )
 
+        authorize_workspace_access(
+            workspace=staged.workspace,
+            guest_session_id=guest_session_id,
+        )
+
+    except PermissionError:
+        st.error("Workspace access denied.")
     except (ValueError, TypeError, OSError, RuntimeError) as exc:
         st.error(f"Freight audit failed: {exc}")
     else:

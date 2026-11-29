@@ -10,6 +10,11 @@ from services.upload_ingestion import (
     ingest_uploaded_file,
 )
 from services.workspace import AuditWorkspace, create_audit_workspace
+from web.guest_session import validate_guest_session_id
+from web.workspace_ownership import (
+    authorize_workspace_access,
+    register_workspace_ownership,
+)
 from web.upload_policy import (
     ALLOWED_UPLOAD_ROLES,
     MAX_SUBMISSION_FILES,
@@ -109,9 +114,11 @@ def stage_browser_uploads(
     *,
     workspace_base: Path,
     uploads: Mapping[str, UploadPayload | None],
+    guest_session_id: str,
 ) -> StagedAudit:
-    """Create an isolated workspace and stage submitted files."""
+    """Create an owned workspace and stage submitted files."""
 
+    validate_guest_session_id(guest_session_id)
     validate_submission_roles(uploads)
 
     invoice = uploads.get("invoice")
@@ -131,6 +138,17 @@ def stage_browser_uploads(
     )
 
     workspace = create_audit_workspace(workspace_base)
+
+    register_workspace_ownership(
+        workspace=workspace,
+        guest_session_id=guest_session_id,
+    )
+
+    authorize_workspace_access(
+        workspace=workspace,
+        guest_session_id=guest_session_id,
+    )
+
     staged_files: dict[str, Path] = {}
 
     # Retain incomplete workspaces on failure.

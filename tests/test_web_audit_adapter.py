@@ -9,10 +9,19 @@ from services.audit_service import AuditResult
 from services.workspace import create_audit_workspace
 from web.audit_adapter import execute_staged_audit
 from web.upload_adapter import StagedAudit
+from web.workspace_ownership import register_workspace_ownership
+
+
+TEST_GUEST_ID = "a" * 64
 
 
 def make_staged_audit(tmp_path, *, include_invoice=True):
     workspace = create_audit_workspace(tmp_path)
+
+    register_workspace_ownership(
+        workspace=workspace,
+        guest_session_id=TEST_GUEST_ID,
+    )
 
     files = {}
 
@@ -44,6 +53,7 @@ def test_executes_staged_invoice(monkeypatch, tmp_path):
     )
 
     result = execute_staged_audit(
+        guest_session_id=TEST_GUEST_ID,
         staged=staged,
         config_dir=Path("config"),
         carrier="northbridge_express",
@@ -91,6 +101,7 @@ def test_passes_all_supporting_files(monkeypatch, tmp_path):
     )
 
     execute_staged_audit(
+        guest_session_id=TEST_GUEST_ID,
         staged=staged,
         config_dir=Path("config"),
         carrier="corvant",
@@ -120,6 +131,7 @@ def test_missing_invoice_rejected(monkeypatch, tmp_path):
         match="staged carrier invoice",
     ):
         execute_staged_audit(
+            guest_session_id=TEST_GUEST_ID,
             staged=staged,
             config_dir=Path("config"),
             carrier="corvant",
@@ -143,6 +155,7 @@ def test_missing_carrier_rejected(monkeypatch, tmp_path):
         match="carrier must be selected",
     ):
         execute_staged_audit(
+            guest_session_id=TEST_GUEST_ID,
             staged=staged,
             config_dir=Path("config"),
             carrier="",
@@ -170,6 +183,7 @@ def test_browser_converts_engine_system_exit(
         match="Freight audit could not complete",
     ) as error:
         execute_staged_audit(
+            guest_session_id=TEST_GUEST_ID,
             staged=staged,
             config_dir=Path("config"),
             carrier="northbridge_express",
@@ -192,6 +206,7 @@ def test_forwards_explicit_weight_validation_settings(
     )
 
     execute_staged_audit(
+        guest_session_id=TEST_GUEST_ID,
         staged=staged,
         config_dir=Path("config"),
         carrier="northbridge_express",
@@ -224,6 +239,7 @@ def test_forwards_contract_rates_with_weight_settings(
     )
 
     execute_staged_audit(
+        guest_session_id=TEST_GUEST_ID,
         staged=staged,
         config_dir=Path("config"),
         carrier="corvant",
@@ -250,6 +266,7 @@ def test_does_not_automatically_verify_package_counts(
     )
 
     execute_staged_audit(
+        guest_session_id=TEST_GUEST_ID,
         staged=staged,
         config_dir=Path("config"),
         carrier="corvant",
@@ -283,6 +300,7 @@ def test_preserves_controller_weight_validation_error(
         match="Weight validation requires verified package counts",
     ):
         execute_staged_audit(
+            guest_session_id=TEST_GUEST_ID,
             staged=staged,
             config_dir=Path("config"),
             carrier="corvant",

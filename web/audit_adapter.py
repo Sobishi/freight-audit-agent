@@ -5,6 +5,7 @@ from pathlib import Path
 from services.audit_controller import execute_workspace_audit
 from services.audit_service import AuditResult
 from web.upload_adapter import StagedAudit
+from web.workspace_ownership import authorize_workspace_access
 
 
 def execute_staged_audit(
@@ -12,10 +13,16 @@ def execute_staged_audit(
     staged: StagedAudit,
     config_dir: Path,
     carrier: str,
+    guest_session_id: str,
     weight_tolerance: float | None = None,
     package_count_verified: bool = False,
 ) -> AuditResult:
-    """Execute an audit using files staged by the browser adapter."""
+    """Execute an audit within an authorized browser workspace."""
+
+    authorize_workspace_access(
+        workspace=staged.workspace,
+        guest_session_id=guest_session_id,
+    )
 
     invoice = staged.files.get("invoice")
 

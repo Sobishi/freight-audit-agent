@@ -14,6 +14,7 @@ def csv_upload(name="invoice.csv"):
 
 def test_invoice_is_staged_in_private_workspace(tmp_path):
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": csv_upload()},
     )
@@ -29,11 +30,13 @@ def test_invoice_is_staged_in_private_workspace(tmp_path):
 
 def test_each_submission_creates_unique_workspace(tmp_path):
     first = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": csv_upload()},
     )
 
     second = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": csv_upload()},
     )
@@ -45,6 +48,7 @@ def test_each_submission_creates_unique_workspace(tmp_path):
 def test_missing_invoice_is_rejected_without_workspace(tmp_path):
     with pytest.raises(ValueError, match="invoice is required"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={"invoice": None},
         )
@@ -54,6 +58,7 @@ def test_missing_invoice_is_rejected_without_workspace(tmp_path):
 
 def test_optional_supporting_file_is_staged(tmp_path):
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": csv_upload(),
@@ -68,6 +73,7 @@ def test_optional_supporting_file_is_staged(tmp_path):
 def test_duplicate_filenames_are_rejected(tmp_path):
     with pytest.raises(FileExistsError):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("same.csv"),
@@ -79,6 +85,7 @@ def test_duplicate_filenames_are_rejected(tmp_path):
 def test_invalid_upload_is_rejected(tmp_path):
     with pytest.raises(ValueError):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": UploadPayload(
@@ -96,6 +103,7 @@ def test_failed_supporting_upload_retains_workspace(tmp_path):
 
     with pytest.raises(ValueError):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": invoice,
@@ -123,6 +131,7 @@ def test_failed_upload_preserves_existing_staged_invoice(tmp_path):
 
     with pytest.raises(ValueError):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -167,6 +176,7 @@ def test_accepts_submission_at_or_below_limit(
     )
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": invoice,
@@ -195,6 +205,7 @@ def test_rejects_combined_uploads_above_limit(
 
     with pytest.raises(ValueError, match="Combined uploads exceed"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": invoice,
@@ -219,6 +230,7 @@ def test_submission_limit_ignores_missing_optional_files(
     )
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": invoice,
@@ -239,6 +251,7 @@ def test_rejects_invalid_payload_before_workspace_creation(
 ):
     with pytest.raises(TypeError, match="Invalid upload payload"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload(),
@@ -258,6 +271,7 @@ def test_rejects_nonbytes_content_before_workspace_creation(
 ):
     with pytest.raises(TypeError, match="Uploaded content must be bytes"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload(),
@@ -293,6 +307,7 @@ def test_oversized_submission_never_creates_workspace(
 
     with pytest.raises(ValueError, match="Combined uploads exceed"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={"invoice": csv_upload()},
         )
@@ -348,6 +363,7 @@ def test_accepts_combined_xlsx_expansion_at_or_below_limit(
     )
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": invoice,
@@ -379,6 +395,7 @@ def test_rejects_combined_xlsx_expansion_above_limit(
         match="Combined XLSX expansion exceeds",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": invoice,
@@ -409,11 +426,13 @@ def test_expansion_budget_is_independent_per_submission(
     )
 
     first = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": invoice},
     )
 
     second = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": invoice},
     )
@@ -437,6 +456,7 @@ def test_mixed_csv_and_xlsx_submission_expansion_budget(
     )
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": csv_upload("invoice.csv"),
@@ -471,6 +491,7 @@ def test_failed_submission_does_not_consume_next_submission_budget(
         match="Combined XLSX expansion exceeds",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": invoice,
@@ -479,6 +500,7 @@ def test_failed_submission_does_not_consume_next_submission_budget(
         )
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": invoice},
     )
@@ -489,6 +511,7 @@ def test_failed_submission_does_not_consume_next_submission_budget(
 
 def test_accepts_all_six_approved_upload_roles(tmp_path):
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": csv_upload("invoice.csv"),
@@ -510,6 +533,7 @@ def test_accepts_all_six_approved_upload_roles(tmp_path):
 def test_rejects_unknown_upload_roles(tmp_path, role):
     with pytest.raises(ValueError, match="Unsupported upload role"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -523,6 +547,7 @@ def test_rejects_unknown_upload_roles(tmp_path, role):
 def test_rejects_unknown_role_with_empty_payload(tmp_path):
     with pytest.raises(ValueError, match="Unsupported upload role"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -537,6 +562,7 @@ def test_rejects_unknown_role_with_empty_payload(tmp_path):
 def test_rejects_non_string_upload_roles(tmp_path, role):
     with pytest.raises(TypeError, match="Upload role must be a string"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -551,6 +577,7 @@ def test_rejects_non_string_upload_roles(tmp_path, role):
 def test_rejects_non_mapping_submissions(tmp_path, uploads):
     with pytest.raises(TypeError, match="Uploads must be a mapping"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads=uploads,
         )
@@ -564,6 +591,7 @@ def test_rejects_more_than_six_upload_role_entries(tmp_path):
         match="maximum of six upload roles",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -595,6 +623,7 @@ def test_invalid_role_prevents_workspace_creation(
 
     with pytest.raises(ValueError, match="Unsupported upload role"):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -621,6 +650,7 @@ def test_accepts_csv_for_supported_upload_roles(tmp_path, role):
     uploads[role] = csv_upload(f"{role}.csv")
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads=uploads,
     )
@@ -649,6 +679,7 @@ def test_accepts_xlsx_for_all_upload_roles(tmp_path, role):
     uploads[role] = uploaded
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads=uploads,
     )
@@ -682,6 +713,7 @@ def test_rejects_legacy_xls_for_all_upload_roles(tmp_path, role):
         match=f"Unsupported file format for {role}",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads=uploads,
         )
@@ -695,6 +727,7 @@ def test_rejects_csv_delivery_evidence_before_workspace(tmp_path):
         match="Unsupported file format for delivery_evidence",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -722,6 +755,7 @@ def test_rejects_unsupported_invoice_extensions(tmp_path, filename):
         match="Unsupported file format for invoice",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": UploadPayload(
@@ -736,6 +770,7 @@ def test_rejects_unsupported_invoice_extensions(tmp_path, filename):
 
 def test_accepts_uppercase_csv_extension(tmp_path):
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": csv_upload("INVOICE.CSV")},
     )
@@ -747,6 +782,7 @@ def test_accepts_uppercase_xlsx_extension(tmp_path):
     invoice, _ = make_expansion_test_upload("INVOICE.XLSX")
 
     result = stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": invoice},
     )
@@ -761,6 +797,7 @@ def test_rejects_non_string_upload_filenames(tmp_path, filename):
         match="Uploaded filename must be a string",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": UploadPayload(
@@ -792,6 +829,7 @@ def test_invalid_format_prevents_workspace_creation(
         match="Unsupported file format for delivery_evidence",
     ):
         stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": csv_upload("invoice.csv"),
@@ -817,6 +855,7 @@ def test_submission_accepts_combined_csv_budget(
     )
 
     staged = adapter.stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": adapter.UploadPayload(
@@ -847,6 +886,7 @@ def test_submission_rejects_combined_csv_budget_overflow(
         ValueError, match="submission cell budget"
     ):
         adapter.stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": adapter.UploadPayload(
@@ -878,11 +918,13 @@ def test_csv_budget_is_independent_per_submission(
     }
 
     first = adapter.stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads=uploads,
     )
 
     second = adapter.stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads=uploads,
     )
@@ -909,6 +951,7 @@ def test_failed_csv_submission_does_not_affect_next(
         ValueError, match="submission cell budget"
     ):
         adapter.stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": invoice,
@@ -919,6 +962,7 @@ def test_failed_csv_submission_does_not_affect_next(
         )
 
     staged = adapter.stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={"invoice": invoice},
     )
@@ -939,6 +983,7 @@ def test_submission_csv_budget_counts_ragged_dimensions(
         ValueError, match="submission cell budget"
     ):
         adapter.stage_browser_uploads(
+            guest_session_id="a" * 64,
             workspace_base=tmp_path,
             uploads={
                 "invoice": adapter.UploadPayload(
@@ -971,6 +1016,7 @@ def test_mixed_submission_keeps_csv_and_xlsx_budgets_separate(
     workbook.close()
 
     staged = adapter.stage_browser_uploads(
+        guest_session_id="a" * 64,
         workspace_base=tmp_path,
         uploads={
             "invoice": adapter.UploadPayload(
