@@ -1,14 +1,14 @@
 """Controlled ingestion of browser-uploaded files into audit workspaces."""
 
-import csv
-import io
 import os
 import re
 import stat
-import zipfile
+from dataclasses import dataclass
 from uuid import uuid4
 from pathlib import Path
 
+from services.csv_validation import validate_csv_content
+from services.xlsx_validation import validate_xlsx_archive
 from services.workspace import (
     AuditWorkspace,
     PublishedFileCleanupError,
@@ -22,6 +22,34 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 ALLOWED_EXTENSIONS = frozenset({".csv", ".xlsx", ".xls"})
 
 _SAFE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]*$")
+
+
+@dataclass
+class XlsxExpansionBudget:
+    """Track remaining XLSX expansion allowance for one submission."""
+
+    remaining_bytes: int
+
+    def __post_init__(self) -> None:
+        if type(self.remaining_bytes) is not int:
+            raise TypeError("Expansion budget must be an integer.")
+
+        if self.remaining_bytes < 0:
+            raise ValueError("Expansion budget cannot be negative.")
+
+
+@dataclass
+class CsvCellBudget:
+    """Track remaining CSV cell allowance for one submission."""
+
+    remaining_cells: int
+
+    def __post_init__(self) -> None:
+        if type(self.remaining_cells) is not int:
+            raise TypeError("CSV cell budget must be an integer.")
+
+        if self.remaining_cells < 0:
+            raise ValueError("CSV cell budget cannot be negative.")
 
 
 def _validate_filename(filename: str) -> str:
@@ -48,46 +76,38 @@ def _validate_filename(filename: str) -> str:
 
 
 
-def _validate_file_content(filename: str, content: bytes) -> None:
+def _validate_file_content(
+    filename: str,
+    content: bytes,
+    *,
+    expansion_budget: XlsxExpansionBudget | None = None,
+    csv_budget: CsvCellBudget | None = None,
+) -> None:
     """Perform preliminary format checks before storing an upload."""
 
     extension = Path(filename).suffix.lower()
 
     if extension == ".csv":
-        try:
-            decoded = content.decode("utf-8-sig")
+        if csv_budget is None:
+            validate_csv_content(content)
+        else:
+            consumed_cells = validate_csv_content(
+                content,
+                remaining_cells=csv_budget.remaining_cells,
+            )
 
-            if "\\x00" in decoded:
-                raise ValueError("Invalid CSV: NUL character detected.")
-
-            rows = csv.reader(io.StringIO(decoded, newline=""))
-            first_row = next(rows, None)
-
-            if not first_row or not any(cell.strip() for cell in first_row):
-                raise ValueError("Invalid CSV: missing header row.")
-
-            for _ in rows:
-                pass
-
-        except (UnicodeError, csv.Error) as exc:
-            raise ValueError("Invalid CSV content.") from exc
+            csv_budget.remaining_cells -= consumed_cells
 
     elif extension == ".xlsx":
-        try:
-            with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                names = set(archive.namelist())
+        if expansion_budget is None:
+            validate_xlsx_archive(content)
+        else:
+            expanded_bytes = validate_xlsx_archive(
+                content,
+                remaining_expanded_bytes=expansion_budget.remaining_bytes,
+            )
 
-                if not {
-                    "[Content_Types].xml",
-                    "xl/workbook.xml",
-                }.issubset(names):
-                    raise ValueError("Invalid XLSX workbook structure.")
-
-                if archive.testzip() is not None:
-                    raise ValueError("Invalid XLSX archive content.")
-
-        except (zipfile.BadZipFile, OSError, EOFError) as exc:
-            raise ValueError("Invalid XLSX content.") from exc
+            expansion_budget.remaining_bytes -= expanded_bytes
 
     elif extension == ".xls":
         signature = bytes.fromhex("D0 CF 11 E0 A1 B1 1A E1")
@@ -101,6 +121,8 @@ def ingest_uploaded_file(
     workspace: AuditWorkspace,
     filename: str,
     content: bytes,
+    expansion_budget: XlsxExpansionBudget | None = None,
+    csv_budget: CsvCellBudget | None = None,
 ) -> Path:
     """Validate and publish uploaded bytes into the original workspace."""
 
@@ -117,7 +139,24 @@ def ingest_uploaded_file(
     if len(content) > MAX_UPLOAD_BYTES:
         raise ValueError("Uploaded file exceeds the 25 MiB limit.")
 
-    _validate_file_content(safe_filename, content)
+    if (
+        expansion_budget is not None
+        and not isinstance(expansion_budget, XlsxExpansionBudget)
+    ):
+        raise TypeError("Invalid XLSX expansion budget.")
+
+    if (
+        csv_budget is not None
+        and not isinstance(csv_budget, CsvCellBudget)
+    ):
+        raise TypeError("Invalid CSV cell budget.")
+
+    _validate_file_content(
+        safe_filename,
+        content,
+        expansion_budget=expansion_budget,
+        csv_budget=csv_budget,
+    )
 
     if workspace.inputs_identity is None:
         raise ValueError("Workspace inputs identity is not recorded.")

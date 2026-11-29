@@ -1,10 +1,12 @@
 """Local Streamlit interface for the Freight Audit Agent."""
 
+import math
 from pathlib import Path
 
 import streamlit as st
 import yaml
 
+from services.upload_ingestion import MAX_UPLOAD_BYTES
 from web.audit_adapter import execute_staged_audit
 from web.guest_session import get_or_create_guest_session
 from web.runtime_config import load_runtime_config
@@ -12,6 +14,8 @@ from web.upload_adapter import (
     UploadPayload,
     stage_browser_uploads,
 )
+from web.upload_policy import UPLOAD_ROLE_FORMATS
+from web.upload_preflight import validate_browser_upload_sizes
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +27,15 @@ st.set_page_config(
     page_icon="📦",
     layout="wide",
 )
+
+
+def browser_upload_types(role: str) -> list[str]:
+    """Return Streamlit file extensions from the central upload policy."""
+
+    return sorted(
+        extension.lstrip(".")
+        for extension in UPLOAD_ROLE_FORMATS[role]
+    )
 
 
 def discover_carriers() -> dict[str, str]:
@@ -96,36 +109,133 @@ st.subheader("2. Upload files")
 
 invoice = st.file_uploader(
     "Carrier invoice (required)",
-    type=["csv", "xlsx", "xls"],
+    type=browser_upload_types("invoice"),
+    max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
 )
 
 with st.expander("Optional supporting files"):
     rates = st.file_uploader(
         "Rate card",
-        type=["csv", "xlsx", "xls"],
+        type=browser_upload_types("rates"),
+        max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
     )
 
     contract_rates = st.file_uploader(
         "Contract rates",
-        type=["csv", "xlsx", "xls"],
+        type=browser_upload_types("contract_rates"),
+        max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
     )
 
     delivery_evidence = st.file_uploader(
         "Delivery evidence",
-        type=["csv", "xlsx", "xls"],
+        type=browser_upload_types("delivery_evidence"),
+        max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
     )
 
     surcharge_evidence = st.file_uploader(
         "Surcharge evidence",
-        type=["csv", "xlsx", "xls"],
+        type=browser_upload_types("surcharge_evidence"),
+        max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
     )
 
     tax_evidence = st.file_uploader(
         "Tax evidence",
-        type=["csv", "xlsx", "xls"],
+        type=browser_upload_types("tax_evidence"),
+        max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
     )
 
-st.subheader("3. Audit execution")
+uploads = {
+    "invoice": invoice,
+    "rates": rates,
+    "contract_rates": contract_rates,
+    "delivery_evidence": delivery_evidence,
+    "surcharge_evidence": surcharge_evidence,
+    "tax_evidence": tax_evidence,
+}
+
+upload_errors = []
+
+try:
+    validate_browser_upload_sizes(uploads)
+except (ValueError, TypeError) as exc:
+    upload_errors.append(str(exc))
+
+for message in upload_errors:
+    st.warning(message)
+
+# Package-count verification belongs to the current invoice.
+invoice_identity = (
+    invoice.file_id if invoice is not None else None
+)
+
+if (
+    st.session_state.get("_package_verification_invoice_id")
+    != invoice_identity
+):
+    st.session_state["package_count_verified"] = False
+
+st.session_state[
+    "_package_verification_invoice_id"
+] = invoice_identity
+
+st.subheader("3. Audit settings")
+
+weight_validation_enabled = st.checkbox(
+    "Enable weight validation",
+    value=False,
+    key="enable_weight_validation",
+)
+
+weight_tolerance = None
+package_count_verified = False
+settings_errors = []
+
+if weight_validation_enabled:
+    weight_tolerance = st.number_input(
+        "Weight tolerance (kg)",
+        min_value=0.0,
+        value=None,
+        step=0.01,
+        format="%.6f",
+        placeholder="Enter tolerance in kilograms",
+        help=(
+            "Absolute permitted weight difference in kilograms. "
+            "Use the tolerance applicable to your audit policy."
+        ),
+        key="weight_tolerance_kg",
+    )
+
+    package_count_verified = st.checkbox(
+        "I confirm that invoice package counts have been "
+        "independently verified.",
+        value=False,
+        key="package_count_verified",
+    )
+
+    if weight_tolerance is None:
+        settings_errors.append(
+            "Enter an explicit weight tolerance."
+        )
+    elif not math.isfinite(weight_tolerance) or weight_tolerance < 0:
+        settings_errors.append(
+            "Weight tolerance must be finite and nonnegative."
+        )
+
+    if not package_count_verified:
+        settings_errors.append(
+            "Independent package-count verification is required "
+            "for weight validation."
+        )
+
+if contract_rates is not None and not weight_validation_enabled:
+    settings_errors.append(
+        "Contract pricing requires weight validation."
+    )
+
+for message in settings_errors:
+    st.warning(message)
+
+st.subheader("4. Audit execution")
 
 if invoice is None:
     st.info("Upload a carrier invoice to continue.")
@@ -133,20 +243,22 @@ if invoice is None:
 run_clicked = st.button(
     "Run freight audit",
     type="primary",
-    disabled=invoice is None,
+    disabled=(
+        invoice is None
+        or bool(settings_errors)
+        or bool(upload_errors)
+    ),
 )
 
-if run_clicked:
-    uploads = {
-        "invoice": invoice,
-        "rates": rates,
-        "contract_rates": contract_rates,
-        "delivery_evidence": delivery_evidence,
-        "surcharge_evidence": surcharge_evidence,
-        "tax_evidence": tax_evidence,
-    }
-
+if (
+    run_clicked
+    and invoice is not None
+    and not settings_errors
+    and not upload_errors
+):
     try:
+        validate_browser_upload_sizes(uploads)
+
         workspace_base = runtime_config.workspace_root
 
         payloads = {
@@ -171,6 +283,8 @@ if run_clicked:
                 staged=staged,
                 config_dir=CONFIG_DIR,
                 carrier=carrier,
+                weight_tolerance=weight_tolerance,
+                package_count_verified=package_count_verified,
             )
 
     except (ValueError, TypeError, OSError, RuntimeError) as exc:

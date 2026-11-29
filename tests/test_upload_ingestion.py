@@ -369,3 +369,489 @@ def test_cleanup_failure_after_publication_is_reported(
         )
 
     assert (workspace.inputs_dir / filename).read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"invoice\x00_id,amount\nINV001,100\n",
+        b"invoice_id,amount\nINV\x00001,100\n",
+        b"invoice_id,amount\nINV001,100\n\x00",
+    ],
+    ids=["nul-in-header", "nul-in-data", "nul-at-end"],
+)
+def test_rejects_csv_with_actual_nul_character(tmp_path, content):
+    workspace = create_audit_workspace(tmp_path)
+
+    with pytest.raises(ValueError, match="NUL character detected"):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="nul.csv",
+            content=content,
+        )
+
+    assert list(workspace.inputs_dir.iterdir()) == []
+
+
+def test_accepts_csv_with_literal_nul_escape_text(tmp_path):
+    workspace = create_audit_workspace(tmp_path)
+
+    content = b"invoice_id,description\nINV001,Reference\\x00\n"
+
+    destination = ingest_uploaded_file(
+        workspace=workspace,
+        filename="literal_escape.csv",
+        content=content,
+    )
+
+    assert destination.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    "limit_name,limit_value,error_message",
+    [
+        (
+            "MAX_XLSX_MEMBER_BYTES",
+            32,
+            "member exceeds size limit",
+        ),
+        (
+            "MAX_XLSX_EXPANDED_BYTES",
+            32,
+            "expanded archive exceeds",
+        ),
+        (
+            "MAX_XLSX_MEMBERS",
+            2,
+            "too many archive members",
+        ),
+    ],
+)
+def test_xlsx_resource_rejection_prevents_publication(
+    tmp_path,
+    monkeypatch,
+    limit_name,
+    limit_value,
+    error_message,
+):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from services import xlsx_validation
+
+    workbook = Workbook()
+    workbook.active.append(["Invoice", "Amount"])
+    workbook.active.append(["INV001", 100])
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+
+    workspace = create_audit_workspace(tmp_path)
+
+    monkeypatch.setattr(
+        xlsx_validation,
+        limit_name,
+        limit_value,
+    )
+
+    with pytest.raises(ValueError, match=error_message):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="limited.xlsx",
+            content=buffer.getvalue(),
+        )
+
+    assert list(workspace.inputs_dir.iterdir()) == []
+
+
+def test_duplicate_xlsx_members_prevent_publication(tmp_path):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    buffer = BytesIO()
+
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "types")
+        archive.writestr("xl/workbook.xml", "workbook")
+
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("xl/workbook.xml", "duplicate")
+
+    workspace = create_audit_workspace(tmp_path)
+
+    with pytest.raises(ValueError, match="duplicate archive member"):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="duplicate.xlsx",
+            content=buffer.getvalue(),
+        )
+
+    assert list(workspace.inputs_dir.iterdir()) == []
+
+
+def make_budget_test_workbook():
+    from io import BytesIO
+    from zipfile import ZipFile
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.active.append(["Invoice", "Amount"])
+    workbook.active.append(["INV001", 100])
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+
+    content = buffer.getvalue()
+
+    with ZipFile(BytesIO(content)) as archive:
+        expanded_bytes = sum(
+            member.file_size for member in archive.infolist()
+        )
+
+    return content, expanded_bytes
+
+
+def test_xlsx_ingestion_consumes_expansion_budget(tmp_path):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    content, expanded_bytes = make_budget_test_workbook()
+    budget = XlsxExpansionBudget(expanded_bytes + 100)
+    workspace = create_audit_workspace(tmp_path)
+
+    result = ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.xlsx",
+        content=content,
+        expansion_budget=budget,
+    )
+
+    assert result.read_bytes() == content
+    assert budget.remaining_bytes == 100
+
+
+def test_multiple_xlsx_uploads_share_expansion_budget(tmp_path):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    content, expanded_bytes = make_budget_test_workbook()
+    budget = XlsxExpansionBudget(expanded_bytes * 2)
+    workspace = create_audit_workspace(tmp_path)
+
+    for filename in ["invoice.xlsx", "rates.xlsx"]:
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename=filename,
+            content=content,
+            expansion_budget=budget,
+        )
+
+    assert budget.remaining_bytes == 0
+    assert len(list(workspace.inputs_dir.iterdir())) == 2
+
+
+def test_rejects_xlsx_when_remaining_budget_is_insufficient(tmp_path):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    content, expanded_bytes = make_budget_test_workbook()
+    budget = XlsxExpansionBudget(expanded_bytes * 2 - 1)
+    workspace = create_audit_workspace(tmp_path)
+
+    ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.xlsx",
+        content=content,
+        expansion_budget=budget,
+    )
+
+    remaining = budget.remaining_bytes
+
+    with pytest.raises(
+        ValueError,
+        match="Combined XLSX expansion exceeds",
+    ):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="rates.xlsx",
+            content=content,
+            expansion_budget=budget,
+        )
+
+    assert budget.remaining_bytes == remaining
+    assert sorted(
+        item.name for item in workspace.inputs_dir.iterdir()
+    ) == ["invoice.xlsx"]
+
+
+def test_invalid_xlsx_does_not_consume_expansion_budget(tmp_path):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    budget = XlsxExpansionBudget(10000)
+    workspace = create_audit_workspace(tmp_path)
+
+    with pytest.raises(ValueError, match="Invalid XLSX"):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="invalid.xlsx",
+            content=b"not an archive",
+            expansion_budget=budget,
+        )
+
+    assert budget.remaining_bytes == 10000
+    assert list(workspace.inputs_dir.iterdir()) == []
+
+
+def test_csv_does_not_consume_xlsx_expansion_budget(tmp_path):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    budget = XlsxExpansionBudget(0)
+    workspace = create_audit_workspace(tmp_path)
+
+    result = ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.csv",
+        content=b"Invoice,Amount" + bytes([10]) + b"INV001,100",
+        expansion_budget=budget,
+    )
+
+    assert result.is_file()
+    assert budget.remaining_bytes == 0
+
+
+@pytest.mark.parametrize(
+    "invalid_budget",
+    [True, False, 100.0, "100", None],
+)
+def test_expansion_budget_rejects_invalid_types(invalid_budget):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    with pytest.raises(
+        TypeError,
+        match="Expansion budget must be an integer",
+    ):
+        XlsxExpansionBudget(invalid_budget)
+
+
+def test_expansion_budget_rejects_negative_values():
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    with pytest.raises(
+        ValueError,
+        match="Expansion budget cannot be negative",
+    ):
+        XlsxExpansionBudget(-1)
+
+
+def test_ingestion_rejects_invalid_expansion_budget_object(tmp_path):
+    workspace = create_audit_workspace(tmp_path)
+
+    with pytest.raises(
+        TypeError,
+        match="Invalid XLSX expansion budget",
+    ):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="invoice.csv",
+            content=b"Invoice,Amount",
+            expansion_budget=100,
+        )
+
+    assert list(workspace.inputs_dir.iterdir()) == []
+
+
+def test_publication_failure_retains_consumed_budget(tmp_path):
+    from services.upload_ingestion import XlsxExpansionBudget
+
+    content, expanded_bytes = make_budget_test_workbook()
+    budget = XlsxExpansionBudget(expanded_bytes * 2)
+    workspace = create_audit_workspace(tmp_path)
+
+    ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.xlsx",
+        content=content,
+        expansion_budget=budget,
+    )
+
+    with pytest.raises(FileExistsError):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="invoice.xlsx",
+            content=content,
+            expansion_budget=budget,
+        )
+
+    assert budget.remaining_bytes == 0
+    assert len(list(workspace.inputs_dir.iterdir())) == 1
+
+
+def test_csv_ingestion_consumes_cell_budget(tmp_path):
+    from services.upload_ingestion import CsvCellBudget
+
+    workspace = create_audit_workspace(tmp_path)
+    budget = CsvCellBudget(10)
+
+    staged = ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.csv",
+        content=b"A,B,C\n1,2,3\n",
+        csv_budget=budget,
+    )
+
+    assert staged.is_file()
+    assert budget.remaining_cells == 4
+
+
+def test_multiple_csv_uploads_share_cell_budget(tmp_path):
+    from services.upload_ingestion import CsvCellBudget
+
+    workspace = create_audit_workspace(tmp_path)
+    budget = CsvCellBudget(12)
+
+    for filename in ("invoice.csv", "rates.csv"):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename=filename,
+            content=b"A,B,C\n1,2,3\n",
+            csv_budget=budget,
+        )
+
+    assert budget.remaining_cells == 0
+
+
+def test_csv_rejects_insufficient_shared_budget(tmp_path):
+    from services.upload_ingestion import CsvCellBudget
+
+    workspace = create_audit_workspace(tmp_path)
+    budget = CsvCellBudget(11)
+
+    ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.csv",
+        content=b"A,B,C\n1,2,3\n",
+        csv_budget=budget,
+    )
+
+    with pytest.raises(
+        ValueError, match="submission cell budget"
+    ):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="rates.csv",
+            content=b"A,B,C\n1,2,3\n",
+            csv_budget=budget,
+        )
+
+    assert budget.remaining_cells == 5
+    assert (workspace.inputs_dir / "invoice.csv").is_file()
+    assert not (workspace.inputs_dir / "rates.csv").exists()
+    assert not list(workspace.inputs_dir.glob(".upload_*"))
+
+
+def test_invalid_csv_does_not_consume_cell_budget(tmp_path):
+    from services.upload_ingestion import CsvCellBudget
+
+    workspace = create_audit_workspace(tmp_path)
+    budget = CsvCellBudget(100)
+
+    with pytest.raises(ValueError, match="NUL"):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="invalid.csv",
+            content=b"A,B\n1,\x00\n",
+            csv_budget=budget,
+        )
+
+    assert budget.remaining_cells == 100
+    assert not list(workspace.inputs_dir.iterdir())
+
+
+def test_xlsx_does_not_consume_csv_cell_budget(tmp_path):
+    from services.upload_ingestion import (
+        CsvCellBudget,
+        XlsxExpansionBudget,
+    )
+
+    workspace = create_audit_workspace(tmp_path)
+    content, expanded_bytes = make_budget_test_workbook()
+
+    csv_budget = CsvCellBudget(0)
+    expansion_budget = XlsxExpansionBudget(expanded_bytes)
+
+    ingest_uploaded_file(
+        workspace=workspace,
+        filename="invoice.xlsx",
+        content=content,
+        csv_budget=csv_budget,
+        expansion_budget=expansion_budget,
+    )
+
+    assert csv_budget.remaining_cells == 0
+    assert expansion_budget.remaining_bytes == 0
+
+
+@pytest.mark.parametrize(
+    "invalid_budget", [True, False, 10.0, "10", None]
+)
+def test_csv_cell_budget_rejects_invalid_types(
+    invalid_budget,
+):
+    from services.upload_ingestion import CsvCellBudget
+
+    with pytest.raises(
+        TypeError, match="CSV cell budget must be an integer"
+    ):
+        CsvCellBudget(invalid_budget)
+
+
+def test_csv_cell_budget_rejects_negative_values():
+    from services.upload_ingestion import CsvCellBudget
+
+    with pytest.raises(
+        ValueError, match="CSV cell budget cannot be negative"
+    ):
+        CsvCellBudget(-1)
+
+
+def test_ingestion_rejects_invalid_csv_budget_object(tmp_path):
+    workspace = create_audit_workspace(tmp_path)
+
+    with pytest.raises(
+        TypeError, match="Invalid CSV cell budget"
+    ):
+        ingest_uploaded_file(
+            workspace=workspace,
+            filename="invoice.csv",
+            content=b"A,B\n1,2\n",
+            csv_budget=100,
+        )
+
+    assert not list(workspace.inputs_dir.iterdir())
+
+
+def test_csv_publication_failure_retains_consumed_budget(
+    tmp_path,
+):
+    from services.upload_ingestion import CsvCellBudget
+
+    workspace = create_audit_workspace(tmp_path)
+    budget = CsvCellBudget(12)
+
+    for attempt in range(2):
+        if attempt == 0:
+            ingest_uploaded_file(
+                workspace=workspace,
+                filename="invoice.csv",
+                content=b"A,B,C\n1,2,3\n",
+                csv_budget=budget,
+            )
+        else:
+            with pytest.raises(FileExistsError):
+                ingest_uploaded_file(
+                    workspace=workspace,
+                    filename="invoice.csv",
+                    content=b"A,B,C\n1,2,3\n",
+                    csv_budget=budget,
+                )
+
+    assert budget.remaining_cells == 0
+    assert not list(workspace.inputs_dir.glob(".upload_*"))

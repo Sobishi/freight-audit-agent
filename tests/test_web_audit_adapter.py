@@ -62,6 +62,8 @@ def test_executes_staged_invoice(monkeypatch, tmp_path):
         delivery_evidence=None,
         surcharge_evidence=None,
         tax_evidence=None,
+        weight_tolerance=None,
+        package_count_verified=False,
     )
 
 
@@ -175,3 +177,117 @@ def test_browser_converts_engine_system_exit(
 
     assert "Sensitive invoice information" not in str(error.value)
     assert isinstance(error.value.__cause__, SystemExit)
+
+
+@pytest.mark.parametrize("tolerance", [0.0, 0.01, 0.5, 2.0])
+def test_forwards_explicit_weight_validation_settings(
+    monkeypatch, tmp_path, tolerance
+):
+    staged = make_staged_audit(tmp_path)
+    controller = Mock()
+
+    monkeypatch.setattr(
+        "web.audit_adapter.execute_workspace_audit",
+        controller,
+    )
+
+    execute_staged_audit(
+        staged=staged,
+        config_dir=Path("config"),
+        carrier="northbridge_express",
+        weight_tolerance=tolerance,
+        package_count_verified=True,
+    )
+
+    controller.assert_called_once()
+
+    kwargs = controller.call_args.kwargs
+
+    assert kwargs["weight_tolerance"] == tolerance
+    assert kwargs["package_count_verified"] is True
+
+
+def test_forwards_contract_rates_with_weight_settings(
+    monkeypatch, tmp_path
+):
+    staged = make_staged_audit(tmp_path)
+
+    staged.files["contract_rates"] = (
+        staged.workspace.inputs_dir / "contract_rates.xlsx"
+    )
+
+    controller = Mock()
+
+    monkeypatch.setattr(
+        "web.audit_adapter.execute_workspace_audit",
+        controller,
+    )
+
+    execute_staged_audit(
+        staged=staged,
+        config_dir=Path("config"),
+        carrier="corvant",
+        weight_tolerance=0.5,
+        package_count_verified=True,
+    )
+
+    kwargs = controller.call_args.kwargs
+
+    assert kwargs["contract_rates"] == staged.files["contract_rates"]
+    assert kwargs["weight_tolerance"] == 0.5
+    assert kwargs["package_count_verified"] is True
+
+
+def test_does_not_automatically_verify_package_counts(
+    monkeypatch, tmp_path
+):
+    staged = make_staged_audit(tmp_path)
+    controller = Mock()
+
+    monkeypatch.setattr(
+        "web.audit_adapter.execute_workspace_audit",
+        controller,
+    )
+
+    execute_staged_audit(
+        staged=staged,
+        config_dir=Path("config"),
+        carrier="corvant",
+        weight_tolerance=0.5,
+    )
+
+    kwargs = controller.call_args.kwargs
+
+    assert kwargs["weight_tolerance"] == 0.5
+    assert kwargs["package_count_verified"] is False
+
+
+def test_preserves_controller_weight_validation_error(
+    monkeypatch, tmp_path
+):
+    staged = make_staged_audit(tmp_path)
+
+    controller = Mock(
+        side_effect=ValueError(
+            "Weight validation requires verified package counts."
+        )
+    )
+
+    monkeypatch.setattr(
+        "web.audit_adapter.execute_workspace_audit",
+        controller,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Weight validation requires verified package counts",
+    ):
+        execute_staged_audit(
+            staged=staged,
+            config_dir=Path("config"),
+            carrier="corvant",
+            weight_tolerance=0.5,
+            package_count_verified=False,
+        )
+
+    controller.assert_called_once()

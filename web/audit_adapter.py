@@ -12,6 +12,8 @@ def execute_staged_audit(
     staged: StagedAudit,
     config_dir: Path,
     carrier: str,
+    weight_tolerance: float | None = None,
+    package_count_verified: bool = False,
 ) -> AuditResult:
     """Execute an audit using files staged by the browser adapter."""
 
@@ -35,6 +37,8 @@ def execute_staged_audit(
             delivery_evidence=staged.files.get("delivery_evidence"),
             surcharge_evidence=staged.files.get("surcharge_evidence"),
             tax_evidence=staged.files.get("tax_evidence"),
+            weight_tolerance=weight_tolerance,
+            package_count_verified=package_count_verified,
         )
     except SystemExit as exc:
         raise RuntimeError(
