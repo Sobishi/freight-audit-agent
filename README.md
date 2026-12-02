@@ -1,143 +1,71 @@
 # Freight Audit Agent
 
-A Python-based freight invoice auditing application for identifying billing exceptions,
-reconciling carrier charges against supporting evidence, and supporting payment review.
+Freight Audit Agent helps teams review carrier invoices before payment. It reads CSV and Excel files, flags potential billing issues, and creates an Excel report for follow-up.
 
-## Capabilities
+## Build status
 
-- Import CSV and Excel carrier invoices.
-- Normalize carrier-specific invoice formats using YAML mappings.
-- Detect potential duplicate charges, credits, reversals and adjustments.
-- Validate freight rates and contract-based pricing when evidence is available.
-- Check weight, delivery evidence, surcharges and taxes.
-- Reconcile potential financial exposure.
-- Generate line-level payment treatments and completeness indicators.
-- Export Excel reports and local audit run logs.
+**Local pilot tested. Private staging is pending.** The public GitHub repository provides the core audit engine, the configured carrier examples, and the local Streamlit interface. The newer pilot release candidate (`37894da`) was tested separately and is still on a local branch. It adds automatic invoice recognition, a simpler results screen, and browser-bound report downloads for the HTTPS pilot.
 
-## Requirements
+| Verification | Result |
+| --- | --- |
+| Full release candidate regression | 2,550 tests passed in the development workspace |
+| Clean checkout | 2,548 passed and 2 skipped because the private demo workbook was absent |
+| Local HTTPS browser pilot | Invoice upload, audit execution, and Excel download verified |
+| Private staging | Reverse proxy and deployment acceptance pending |
 
-- Python 3.12
-- Dependencies listed in `requirements.txt`
+In one pilot run, the app processed **460 invoice lines** and flagged **5 potential duplicate charges**. All 460 lines had partial validation because supporting evidence was unavailable for that run.
 
-## Installation
+## How it works
 
-Clone the repository:
+1. **Upload an invoice.** The local browser interface accepts CSV and Excel files. The current GitHub checkout uses a configured carrier profile. In the newer pilot, users can upload an invoice first and enter the carrier name.
+2. **Identify the invoice fields.** The newer pilot looks for recognized tracking or waybill and billed-total headings. It can locate the header row and worksheet automatically. If it finds competing matches or cannot identify both required fields, it asks for a clearer file.
+3. **Run the checks.** The engine reviews invoice lines for potential duplicates, credits, reversals, and adjustments. Configured carrier workflows can also check rates, weight, contract pricing, delivery, surcharges, and taxes when the relevant evidence is available. The new automatic recognition flow currently runs invoice-only checks.
+4. **Review the results and download the report.** The pilot browser shows the number of lines audited, the payment treatment, and whether validation is incomplete. The Excel report includes an audit summary, findings, invoice data, and payment decisions by line. The engine also writes a local audit run log.
 
-    git clone https://github.com/Sobishi/freight-audit-agent.git
-    cd freight-audit-agent
+Swiftline, Corvant, and Northbridge Express are **fictional demo carriers**. They illustrate how profiles and mappings work. Additional configured carriers can be added using the instructions in [Adding a carrier](docs/adding_a_carrier.md).
 
-Create and activate a virtual environment on macOS or Linux:
+## Run the GitHub version locally
 
-    python3.12 -m venv .venv
-    source .venv/bin/activate
+Use Python 3.12. On macOS or Linux:
 
-Install dependencies:
+```bash
+git clone https://github.com/Sobishi/freight-audit-agent.git
+cd freight-audit-agent
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
-    python -m pip install -r requirements.txt
+### Run the included demo invoice
 
-## Quick start
+```bash
+python main.py tests/fixtures/carriers/swiftline_invoice.csv \
+  --carrier swiftline --output pilot_audit.xlsx
+```
 
-Run the included Swiftline demonstration invoice:
+This processes the included Swiftline CSV and writes the report to `pilot_audit.xlsx`. Run `python main.py --help` for the full list of inputs and options.
 
-    python main.py tests/fixtures/carriers/swiftline_invoice.csv --carrier swiftline --output pilot_audit.xlsx
+### Open the local browser interface
 
-This command was verified during R7.5 pilot documentation testing.
+```bash
+mkdir -p "$HOME/.freight_audit_agent/workspaces"
+python -m streamlit run web/app.py --server.address 127.0.0.1
+```
 
-The demonstration processed three invoice lines and generated:
+Open the local URL printed in the terminal. Select a demo carrier and upload its matching invoice. For example, use **Swiftline** with `tests/fixtures/carriers/swiftline_invoice.csv`.
 
-- Audit Summary
-- Audit Findings
-- Invoice Data
-- Final Payment Decisions
+### Run the tests
 
-A local JSON audit run log is also generated.
+```bash
+python -m pytest tests/ -q --tb=short
+```
 
-### Important payment safeguard
+The test total depends on the revision and the available fixtures. The private workbook is excluded from Git.
 
-The verified demonstration classified three lines as `Proceed` with `Partial`
-decision completeness. These classifications are NOT payment approval.
+## How to use the results
 
-Missing validation evidence must be investigated before payment.
+- Treat potential duplicates and exposure as amounts to investigate before making a claim.
+- Read payment treatment together with decision completeness. A line marked **Proceed** with **Partial** validation still requires review before payment.
+- Supply the applicable rate cards, contract terms, and other evidence before drawing conclusions about carrier charges. The application supports payment review and does not execute payments.
 
-## Carrier configuration
-
-Carrier profiles are stored in `config/carriers/`.
-Invoice mappings are stored in `config/mappings/`.
-
-Included example carrier IDs:
-
-- `swiftline`
-- `corvant`
-- `northbridge_express`
-
-Example configurations contain illustrative values. Verify contractual
-terms and invoice mappings before processing real carrier invoices.
-
-See [Adding a carrier](docs/adding_a_carrier.md).
-
-## CLI options
-
-The CLI accepts a CSV or Excel invoice and optional evidence inputs.
-
-| Option | Purpose |
-|---|---|
-| `--carrier` | Select a carrier profile and mapping |
-| `--output` | Specify the Excel report destination |
-| `--rates` | Provide agreed carrier rates |
-| `--contract-rates` | Provide a weight-based contract rate card |
-| `--delivery-evidence` | Provide delivery tracking or POD evidence |
-| `--surcharge-evidence` | Provide surcharge contract evidence |
-| `--tax-evidence` | Provide tax contract evidence |
-| `--weight-tolerance` | Set an absolute weight tolerance in kilograms |
-| `--package-count-verified` | Confirm independently verified package counts |
-| `--sheet` | Select an Excel worksheet |
-| `--header-row` | Specify the zero-based header row |
-| `--config-dir` | Select another carrier configuration directory |
-| `--log-dir` | Select the audit log directory |
-
-Run the following command for the full CLI reference:
-
-    python main.py --help
-
-The `--allow-total-fallback` option compares rates against invoice Total
-when Base Freight is unavailable. It may overstate overcharges if Total
-includes taxes or surcharges.
-
-## Audit interpretation
-
-- Potential duplicates require investigation before making carrier claims.
-- Missing evidence is not proof that a charge is correct.
-- Unknown financial exposure must not be interpreted as zero liability.
-- Payment treatments must be considered alongside decision completeness.
-- Failed or incomplete audits must not authorize payment.
-
-The application does not execute carrier payments.
-
-## Data integrity
-
-The application rejects malformed or non-finite invoice financial amounts.
-Excel reports are generated using temporary files and atomic replacement
-to protect existing reports if generation or replacement fails.
-
-Audit run logs record operational metadata and input hashes.
-They are local records, not immutable or tamper-proof audit trails.
-
-See [Rule IDs and run logs](docs/rule_ids_and_run_logs.md).
-
-## Tests
-
-Run the test suite:
-
-    python -m pytest tests/ -q --tb=short
-
-The R7.4 regression baseline passed 1,012 tests.
-
-## Project status
-
-- R1-R6: Core audit and financial-control functionality implemented.
-- R7.1-R7.4: Pilot acceptance and integrity checks completed.
-- R7.5: Pilot documentation in progress.
-- R7.6: Final regression and V1 release preparation pending.
-
-This is a pilot-stage application. Financial conclusions require
-appropriate supporting evidence and operational review.
+See [Rule IDs and run logs](docs/rule_ids_and_run_logs.md) for details on audit rules and local run records.
